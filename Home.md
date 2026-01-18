@@ -1,3 +1,115 @@
+
+---
+
+# 🚀 LianLi Hybrid Cluster: RTX 4070 + MI50 + Intel RPC Module
+
+A proprietary hybrid cluster project for hosting Large Language Models (LLM), optimized for stability during extremely large context windows on the **"LianLi - Compile Test Maker Machine"** host.
+
+## 🧠 1. Intel RPC Module: Satellite Memory Expansion & Stability
+
+The [`xxdoman/llama-rpc-intel`](https://www.google.com/search?q=%5Bhttps://hub.docker.com/r/xxdoman/llama-rpc-intel%5D(https://hub.docker.com/r/xxdoman/llama-rpc-intel)) module is the core element managing the host's resources.
+
+* **Hybrid Memory**: Utilizes **31.2 GiB of physical RAM** as a unified VRAM expansion for the cluster.
+* **"No-Crash" Architecture**: Eliminates Out-Of-Memory (OOM) errors by offloading model data and KV Cache when the 12 GB VRAM of the NVIDIA card and 32 GB VRAM of the AMD MI50 are saturated.
+* **Network Performance**: Handles a stable RPC data flow of **~39.40 MB/s** at idle and up to **765 MB/s** during intensive binary tensor exchange.
+* **CPU Management**: The i5-12400F processor (4.00 GHz) manages RPC logic with a power draw of only **25.3 W** under load and a record-low **3.08 W** at idle.
+
+---
+
+## 📊 2. Performance Test Results (Benchmark: Qwen3-30B)
+
+Full trace of the context window traversal for the **Qwen3-VL-30B-A3B-Instruct-Q5_K_M.gguf** model.
+
+| Test Phase | Context | Generated Tokens | Speed (Tokens/s) | Status |
+| --- | --- | --- | --- | --- |
+| **Start** | **1%** | 353 | **50.13 tok/s** | Stable |
+| **Work** | **28%** | 9,140 | **32.31 tok/s** | High Performance |
+| **Mid-point** | **63%** | 16,099 | **25.34 tok/s** | VRAM Saturated |
+| **End Phase** | **85%** | 23,228 | **22.49 tok/s** | Intel RPC Active |
+| **Limit** | **88%** | **24,253** | **22.13 tok/s** | **"No-Crash" Success** |
+
+* **Test Duration**: Generating 24,253 tokens took **1096.04 s**.
+* **Stability**: At 88% context, the system maintains generation fluidity due to RAM offloading.
+
+---
+
+## ⚡ 3. Diagnostic Specification: `monitor.sh`
+
+The monitoring script requires root privileges (`sudo ./monitor.sh`) to read joule data from the `intel-rapl` interface.
+
+* **CPU Power Consumption**:
+* Idle: **3.08 W**.
+* Load: **25.3 W**.
+
+
+* **GPU Power Consumption**:
+* **NVIDIA RTX 4070**: **37.40 W** (Idle) to **50.17 W** (Load).
+* **AMD MI50**: **95.00 W** (Base) to **230.00 W** (Peak: 155W PPT + 75W PCIe Slot Overwrite).
+
+
+* **Total Cluster Power (Peak)**: Estimated at **~305 W**.
+
+---
+
+## 🌡️ 4. Thermals and Cooling (NCT6687)
+
+* **Intel CPU**: Cooled by a **SilentiumPC (SPC)** "satellite" cooler, maintaining **35.0°C - 49.0°C**.
+* **AMD MI50**: Junction Hotspot stabilizes at **71.0°C** at **1851 RPM** (System Fan #4).
+* **Motherboard**: PCH Bridge: **55.0°C** / VRM Section: **44.5°C**.
+
+---
+
+## 🛠️ 5. Deployment (Docker & Docker-Compose)
+
+### `Dockerfile.intel_rpc`
+
+```dockerfile
+FROM ubuntu:22.04 AS builder
+RUN apt-get update && apt-get install -y build-essential cmake git libcurl4-openssl-dev libssl-dev libopenblas-dev
+WORKDIR /app
+RUN git clone https://github.com/ggerganov/llama.cpp .
+RUN mkdir build && cd build && cmake .. -DGGML_NATIVE=ON -DGGML_OPENBLAS=ON -DGGML_RPC=ON -DCMAKE_BUILD_TYPE=Release && cmake --build . --config Release -j$(nproc)
+
+FROM ubuntu:22.04
+RUN apt-get update && apt-get install -y libcurl4 libssl3 libgomp1 libopenblas0
+WORKDIR /app
+COPY --from=builder /app/build/bin/*rpc-server* /app/rpc-server
+COPY --from=builder /app/build/bin/*.so* /app/
+ENV LD_LIBRARY_PATH=/app:$LD_LIBRARY_PATH
+EXPOSE 50052
+ENTRYPOINT ["/app/rpc-server", "-p", "50052"]
+
+```
+
+### `docker-compose-hybrid-cpu.yml` (Execution)
+
+```bash
+# Command to launch the entire cluster:
+docker-compose -f docker-compose-hybrid-cpu.yml up -d
+
+```
+
+---
+
+## ⚠️ 6. Compatibility and Hoster Guarantee
+
+Full diagnostics and 100% sensor support are verified exclusively for the following host:
+
+> **Target Device**: `LianLi - Compile Test Maker Machine`
+
+* Requires the specific **NCT6687** library (nct6687-isa-0a20) for PCH and VRM monitoring.
+* Integration with the `xxdoman/llama-rpc-intel` image guarantees RAM stability for the 30B model.
+* Reading CPU wattage is blocked without root privileges (requires `sudo`).
+
+---
+
+## 🌐 7. User Interfaces
+
+* **Llama Server UI**: `http://localhost:8099` (NVIDIA Master Diagnostics).
+* **Open-WebUI**: `http://localhost:8090` (Main Chat Interface).
+
+----
+
 # 🚀 Combo-Llama: Hybrid NVIDIA + AMD (MI50) + Laptop VRAM Cluster
 
 ### Performance-Optimized Distributed Inference (RTX 40-Series, GFX906 & Mobile RTX)
