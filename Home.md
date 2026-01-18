@@ -6,76 +6,67 @@
 
 ## ⚙️ Point 0: Host & Hardware Prerequisites
 
-Before deploying the containers, your host system must be configured according to the **ROCm 7.1** specifications. This is the foundation for stable communication between the hardware and Docker.
-
-* **Host Driver Stack:** Ensure the **Linux Kernel KFD drivers** are correctly installed on the host.
-* **ROCm Version:** This setup is optimized and tested for **ROCm 7.1**. Follow the driver/firmware matrix in the [[Project Wiki](https://github.com/xxDoman/ollama-amd-rocm71-vl/wiki)](https://github.com/xxDoman/ollama-amd-rocm71-vl/wiki).
-* **MI50 Firmware:** Specific firmware is required to unlock the full **1725MHz SCLK** potential.
-* **Cooling:** Active cooling modification is **MANDATORY**. Sustained high-speed inference (1725MHz) will overheat a stock MI50 without a custom fan mod.
-* **Docker Access:** Ensure the user is in the `video` and `render` groups to allow Docker access to `/dev/kfd` and `/dev/dri`.
+* **Host Driver Stack:** Ensure **Linux Kernel KFD drivers** are installed.
+* **ROCm Version:** Optimized for **ROCm 7.1**.
+* **MI50 Firmware:** Custom firmware is required for **1725MHz SCLK** stability.
+* **Cooling:** Active cooling modification is **MANDATORY**.
+* **Docker Access:** User must be in `video` and `render` groups.
 
 ## 🏗️ System Architecture (Distributed Hybrid)
 
-The system operates in a Master-Worker-Worker configuration (Multi-Node RPC):
+* **Master (NVIDIA RTX 4070):** Runs the core engine and orchestrates the cluster.
+* **Worker 1 (AMD MI50):** Dedicated ROCm compute node (Local or Remote).
+* **Worker 2 (NVIDIA RTX 3050 Laptop):** Distributed node connected via network (WiFi/Ethernet).
 
-* **Master (NVIDIA RTX 4070):** Manages the HTTP API, KV Cache, and executes layers optimized for CUDA.
-* **Worker 1 (AMD MI50):** Offloads heavy matrix multiplications via RPC, utilizing the 32GB HBM2 memory of the Instinct MI50.
-* **Worker 2 (NVIDIA RTX 3050 Laptop):** Additional distributed node via WiFi, providing the extra 4GB VRAM required for large contexts.
+## 📊 Performance Benchmarks (Qwen2.5-Coder-32B Q5_K_M)
 
-## 📊 Performance Benchmarks (Certified Results 2026)
+| Network Configuration | Devices | Context | Generation Speed |
+| --- | --- | --- | --- |
+| **Local + MI50 RPC** | 4070 + MI50 | 32k | **54.28 tokens/s** |
+| **Hybrid (WiFi)** | 4070 + MI50 + Laptop | 32k | **44.53 tokens/s** |
+| **Local Only** | RTX 4070 (RAM Spill) | 32k | **15.87 tokens/s** |
 
-Measurements taken using **Qwen2.5-Coder-32B-Instruct (Q5_K_M)** on the Hybrid RPC Setup.
+> **⚠️ Performance Note:** While adding the laptop increases total VRAM capacity, the WiFi latency currently causes an **~18% drop** in speed compared to the wired Local + MI50 setup.
 
-### 🧪 Power Limit & Network Topology vs Speed
+## 🌐 Accessing the Interfaces
 
-All MI50 tests performed using the **Power Overdrive 160W** profile (optimized for acoustics and temperatures).
+If you are running the Master node locally, you can access the interfaces via **localhost**. If accessing from another device on the network, replace `localhost` with the Master's IP (e.g., `192.168.0.222`).
 
-| Network Configuration | Devices | Context | Generation Speed | Status |
-| --- | --- | --- | --- | --- |
-| **Local + MI50 RPC** | 4070 + MI50 | 32k | **54.28 tokens/s** | **Optimal** |
-| **Hybrid (WiFi)** | 4070 + MI50 + Laptop | 32k | **44.53 tokens/s** | **Bottlenecked** |
-| **Local Only** | RTX 4070 (RAM Spill) | 32k | **15.87 tokens/s** | **Slow (System RAM)** |
+* **Open WebUI (Primary Chat):** [[http://localhost:8090](https://www.google.com/search?q=http://localhost:8090)](https://www.google.com/search?q=http://localhost:8090)
+* **Llama.cpp UI (Backend/Monitoring):** [[http://localhost:8099](https://www.google.com/search?q=http://localhost:8099)](https://www.google.com/search?q=http://localhost:8099)
 
-> **⚠️ Bottleneck Analysis (WiFi vs PCIe):**
-> Adding a third node via WiFi results in a performance drop of **~18%**. Despite increased VRAM, wireless network latency is the primary limiter.
+## 🛠️ Configuration & Customization
 
-## 🌐 Accessing the Cluster Interfaces
+> [!IMPORTANT]
+> All IP addresses, ports, and paths used in this project are **placeholders**. You can modify them in the `.yml` files to fit your specific network and hardware setup.
 
-Once the stack is deployed, the cluster provides two primary web interfaces on the Master node (**192.168.0.222**):
-
-* **Open WebUI (Primary Chat Interface):** [[http://192.168.0.222:8090](https://www.google.com/url?sa=E&source=gmail&q=http://192.168.0.222:8090)](https://www.google.com/url?sa=E&source=gmail&q=http://192.168.0.222:8090)
-* **Llama.cpp UI (Direct Backend & Monitoring):** [[http://192.168.0.222:8099](https://www.google.com/url?sa=E&source=gmail&q=http://192.168.0.222:8099)](https://www.google.com/url?sa=E&source=gmail&q=http://192.168.0.222:8099)
-
-## 🛠️ Master Node Configuration (RPC Settings)
-
-In the `docker-compose-hybrid.yml` file, the command line defining connections to external nodes is critical.
-
-### 📝 RPC Command Line Example:
+### 📝 RPC Command Line (docker-compose-hybrid.yml):
 
 ```yaml
-command: "-m /models/Qwen2.5-Coder-32B-Instruct-Q5_K_M.gguf --ctx-size 32768 --parallel 1 --rpc 192.168.0.220:50052,mi50-rpc:50052 --n-gpu-layers 100"
+ --rpc 192.168.0.220:50052,mi50-rpc:50052 
 
 ```
 
-### ⚖️ Justification and Resilience:
+### ⚖️ Technical Justification:
 
-* **Precise IP Addressing:** The Master must have the exact IP addresses for all Slaves. The RPC protocol performs direct memory allocation on remote GPUs, making route stability critical.
-* **Open Ports:** Port **50052** must be open on the firewall of every Slave node.
-* **Node Resilience:** If a Slave (e.g., the laptop) is offline during startup, the Master **will not crash**. Logs will report a `connect error`, but the server will continue to operate using available local and active RPC resources.
+* **Dynamic Addressing:** For remote nodes (like the laptop), you must provide the exact Slave IP. For services running on the same machine, `localhost` or internal Docker DNS names (e.g., `mi50-rpc`) can be used.
+* **Port Mapping:** The default RPC port is **50052**. Ensure this port is open on the Slave's firewall.
+* **Configurable UI:** Both the Open WebUI (**8090**) and Llama UI (**8099**) ports can be remapped in the `ports` section of the Docker Compose files.
+* **Node Resilience:** If a Slave node (e.g., the laptop) is offline at startup, the Master **will not crash**. It will log a `connect error` and continue running using the remaining active hardware.
 
 ## 🛠️ Hardware Compatibility Matrix
 
 | Device | Architecture | VRAM | Role |
 | --- | --- | --- | --- |
-| **RTX 4070** | `sm_89` | 12GB | **Master (Default)** |
+| **RTX 4070** | `sm_89` | 12GB | **Master** |
 | **RTX 3050 (Laptop)** | `sm_86` | 4GB | **Distributed Slave** |
-| **Instinct MI50** | `gfx906` | 32GB | **ROCm Worker** |
+| **Instinct MI50** | `gfx906` | 32GB | **Worker** |
 
 ## 🚀 Quick Start
 
-1. **Master Node:** `docker compose -f docker-compose-hybrid.yml up -d`
-2. **Slave Node (Laptop):** `docker compose -f docker-compose-slave.yml up -d`
-3. **Connect:** Visit port **8090** on the Master's IP.
+1. **Deploy Master:** `docker compose -f docker-compose-hybrid.yml up -d`
+2. **Deploy Slave:** `docker compose -f docker-compose-slave.yml up -d`
+3. **Chat:** Open `http://localhost:8090`
 
 ---
 
