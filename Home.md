@@ -20,7 +20,7 @@ The system operates in a Master-Worker-Worker configuration (Multi-Node RPC):
 
 * **Master (NVIDIA RTX 4070):** Manages the HTTP API, KV Cache, and executes layers optimized for CUDA.
 * **Worker 1 (AMD MI50):** Offloads heavy matrix multiplications via RPC, utilizing the 32GB HBM2 memory of the Instinct MI50.
-* **Worker 2 (NVIDIA RTX 3050 Laptop):** Additional distributed node, providing the missing 4GB VRAM required for extremely large context windows.
+* **Worker 2 (NVIDIA RTX 3050 Laptop):** Additional distributed node via WiFi, providing the extra 4GB VRAM required for large contexts.
 
 ## 📊 Performance Benchmarks (Certified Results 2026)
 
@@ -37,7 +37,14 @@ All MI50 tests performed using the **Power Overdrive 160W** profile (optimized f
 | **Local Only** | RTX 4070 (RAM Spill) | 32k | **15.87 tokens/s** | **Slow (System RAM)** |
 
 > **⚠️ Bottleneck Analysis (WiFi vs PCIe):**
-> Adding a third node via WiFi results in a performance drop of **~18%** (from 54 to 44 tok/s). Despite the increased total VRAM, wireless network latency becomes the primary limiter for sequential token inference.
+> Adding a third node via WiFi results in a performance drop of **~18%**. Despite increased VRAM, wireless network latency is the primary limiter.
+
+## 🌐 Accessing the Cluster Interfaces
+
+Once the stack is deployed, the cluster provides two primary web interfaces on the Master node (**192.168.0.222**):
+
+* **Open WebUI (Primary Chat Interface):** [[http://192.168.0.222:8090](https://www.google.com/url?sa=E&source=gmail&q=http://192.168.0.222:8090)](https://www.google.com/url?sa=E&source=gmail&q=http://192.168.0.222:8090)
+* **Llama.cpp UI (Direct Backend & Monitoring):** [[http://192.168.0.222:8099](https://www.google.com/url?sa=E&source=gmail&q=http://192.168.0.222:8099)](https://www.google.com/url?sa=E&source=gmail&q=http://192.168.0.222:8099)
 
 ## 🛠️ Master Node Configuration (RPC Settings)
 
@@ -50,57 +57,25 @@ command: "-m /models/Qwen2.5-Coder-32B-Instruct-Q5_K_M.gguf --ctx-size 32768 --p
 
 ```
 
-### ⚖️ Justification and Network Configuration:
+### ⚖️ Justification and Resilience:
 
-* **Precise IP Addressing:** The Master must have the exact IP addresses (or DNS names within the Docker network) for all Slaves. The RPC protocol performs direct memory allocation on remote GPUs, making route stability critical.
-* **Open Ports:** Communication occurs on port **50052**. This port must be open on the firewall (e.g., `ufw allow 50052`) on every Slave node.
-* **Node Resilience:** A unique feature of this setup is the Master's stability. If a Slave (e.g., the laptop) is offline during server startup, the Master **does not crash**. The logs will simply report:
-> `Failed to connect to 192.168.0.220:50052 (connect error)`
-> The server will continue to operate, utilizing available local resources and any other active RPC nodes.
-
-
-
-## 🧠 VRAM & Context Management
-
-| Feature | Optimized (Current) | Default (Llama.cpp) | Difference |
-| --- | --- | --- | --- |
-| **Total Cluster VRAM** | **48 GB** | - | **NVIDIA + AMD + Mobile** |
-| **VRAM Usage (Qwen 32B)** | **~31 GB** | **~40+ GB** | **Offloading Optimization** |
-| **Context Window** | **32,768 tokens** | - | **3-node distribution** |
+* **Precise IP Addressing:** The Master must have the exact IP addresses for all Slaves. The RPC protocol performs direct memory allocation on remote GPUs, making route stability critical.
+* **Open Ports:** Port **50052** must be open on the firewall of every Slave node.
+* **Node Resilience:** If a Slave (e.g., the laptop) is offline during startup, the Master **will not crash**. Logs will report a `connect error`, but the server will continue to operate using available local and active RPC resources.
 
 ## 🛠️ Hardware Compatibility Matrix
-
-### NVIDIA Master & Slave (CUDA)
 
 | Device | Architecture | VRAM | Role |
 | --- | --- | --- | --- |
 | **RTX 4070** | `sm_89` | 12GB | **Master (Default)** |
 | **RTX 3050 (Laptop)** | `sm_86` | 4GB | **Distributed Slave** |
+| **Instinct MI50** | `gfx906` | 32GB | **ROCm Worker** |
 
-### AMD Worker (ROCm)
+## 🚀 Quick Start
 
-* **Target Arch:** `gfx906` (Instinct MI50).
-* **Software Stack:** **ROCm 7.1** (Latest Tested).
-* **Performance Mod:** 160W Power Limit + Active Cooling.
-
-## 🚀 Quick Start (Hybrid WiFi Setup)
-
-1. **Master Node (PC):**
-```bash
-docker compose -f docker-compose-hybrid.yml up -d
-
-```
-
-
-2. **Slave Node (Laptop):**
-```bash
-docker compose -f docker-compose-slave.yml up -d
-
-```
-
-
-3. **Verify Connection:**
-Check Master logs: `docker compose logs -f combo-nvidia-master`. Look for `RPC0` and `RPC1` sections confirming tensor distribution.
+1. **Master Node:** `docker compose -f docker-compose-hybrid.yml up -d`
+2. **Slave Node (Laptop):** `docker compose -f docker-compose-slave.yml up -d`
+3. **Connect:** Visit port **8090** on the Master's IP.
 
 ---
 
